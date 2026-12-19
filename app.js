@@ -43,7 +43,9 @@ function newProfile(name, av, cid) {
     heartsOn: !['junior', 'school'].includes(cid), hearts: MAXH, hTs: 0,
     streak: 0, last: null, daily: {}, done: {}, srs: {}, xp: 0, lessons: 0 };
 }
-const SEED_META = { 'p-papa': ['Papà', '🦁'], 'p-mamma': ['Mamma', '🦊'], 'p-figlia': ['Figlia', '🦄'], 'p-figlio': ['Figlio', '🚀'] };
+const SEED_META = { 'p-papa': ['Papà', '🦁', 'work'], 'p-mamma': ['Mamma', '🦊', 'a1'], 'p-figlia': ['Figlia', '🦄', 'school'], 'p-figlio': ['Figlio', '🚀', 'junior'] };
+// impostazioni del profilo che si sincronizzano una per una: vince l'ultima modifica, su qualunque dispositivo
+const PFIELDS = ['name', 'av', 'photo', 'goal', 'heartsOn', 'course'];
 function seed() {
   return { v: 1, cur: null, settings: { accent: 'en-GB', sfx: true },
     // profili di esempio: si rinominano da Profilo → Modifica profilo
@@ -61,8 +63,14 @@ S.profiles.forEach(p => {
   if (!COURSES.some(c => c.id === p.course)) p.course = COURSES[0].id;
   // metaAt = quando sono stati cambiati nome, avatar o foto (serve alla sincronizzazione)
   if (p.metaAt === undefined) { const d = SEED_META[p.id]; p.metaAt = d && d[0] === p.name && d[1] === p.av && !p.photo ? 0 : 1; }
+  if (!p.at) { const d = SEED_META[p.id]; p.at = {}; PFIELDS.forEach(k => { p.at[k] = p.metaAt; }); p.at.course = d && d[2] === p.course ? 0 : 1; }
 });
-const save = () => { const p = P(); if (p) p.updated = Date.now(); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+// fotografia delle impostazioni: a ogni salvataggio si vede cosa è cambiato su questo dispositivo
+let PSNAP = {};
+const snapProfiles = () => { PSNAP = {}; S.profiles.forEach(p => { PSNAP[p.id] = PFIELDS.map(k => p[k]); }); };
+snapProfiles();
+const save = () => { const p = P(); if (p) p.updated = Date.now();
+  const now = Date.now(); S.profiles.forEach(q => { const o = PSNAP[q.id]; q.at = q.at || {}; PFIELDS.forEach((k, i) => { if (!o || o[i] !== q[k]) q.at[k] = now; }); }); snapProfiles(); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} if (typeof syncSoon === 'function') syncSoon(); };
 const P = () => S.profiles.find(p => p.id === S.cur);
 
 function streakOf(p) { const t = today(); return (p.last === t || p.last === addDays(t, -1)) ? p.streak : 0; }
@@ -227,7 +235,7 @@ function exForItem(it) {
 let V = { name: S.cur && P() ? 'home' : 'profiles', tab: 'path' };
 let L = null; // sessione di lezione
 const app = $('#app'), modal = $('#modal');
-function go(v) { V = Object.assign({ tab: V.tab }, v); render(); scrollTo(0, 0); }
+function go(v) { V = Object.assign({ tab: V.tab }, v); render(); scrollTo(0, 0); if (syncPending && V.name !== 'lesson' && V.name !== 'edit') syncSoon(); }
 
 function render() {
   const p = P();
@@ -745,8 +753,11 @@ function mergeProfile(a, b) {
   if ((older.last || '') > (m.last || '')) { m.last = older.last; m.streak = older.streak; }
   m.courses = [...new Set([...(a.courses || []), ...(b.courses || [])])];
   // nome, avatar e foto: vince l'ultima modifica fatta da "Modifica profilo", non l'ultimo utilizzo
-  const ma = a.metaAt || 0, mb = b.metaAt || 0;
-  if (ma !== mb) { const src = mb > ma ? b : a; ['name', 'av', 'photo', 'goal', 'heartsOn'].forEach(k => { m[k] = src[k]; }); m.metaAt = src.metaAt; }
+  const ts = (p, k) => p.at && p.at[k] != null ? p.at[k] : (k === 'course' ? 0 : (p.metaAt || 0));
+  m.at = {};
+  PFIELDS.forEach(k => { const ta = ts(a, k), tb = ts(b, k); if (ta !== tb) m[k] = (tb > ta ? b : a)[k]; m.at[k] = Math.max(ta, tb); });
+  m.metaAt = Math.max(a.metaAt || 0, b.metaAt || 0);
+  if (!m.courses.includes(m.course)) m.courses.push(m.course);
   return m;
 }
 function mergeState(remote) {
@@ -766,7 +777,7 @@ function mergeState(remote) {
   S.deleted = [...del];
   if (S.cur && !by[S.cur]) S.cur = null;
 }
-let syncing = false;
+var syncing = false;
 async function syncErr(r) {
   let j = {}; try { j = await r.json(); } catch (e) {}
   const m = String(j.message || '');
@@ -775,16 +786,23 @@ async function syncErr(r) {
   if (r.status === 401 || /api key/i.test(m)) return 'chiave non valida (ricopiala da Supabase)';
   return 'errore ' + r.status + (m ? ': ' + m : '');
 }
+var syncTimer = null, syncPending = false, lastSync = 0;
+// ogni modifica salvata viene inviata dopo qualche secondo (le modifiche ravvicinate partono insieme)
+function syncSoon() { if (!syncCfg()) return; clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(), 3000); }
 async function syncNow(manual) {
-  const c = syncCfg(); if (!c || syncing) return;
-  syncing = true;
+  const c = syncCfg(); if (!c) return;
+  if (syncing) { syncPending = true; return; }
+  // durante una lezione o la modifica del profilo si aspetta: la sincronizzazione parte appena si esce
+  if (!manual && (V.name === 'lesson' || V.name === 'edit')) { syncPending = true; return; }
+  syncing = true; syncPending = false; lastSync = Date.now();
+  const before = JSON.stringify(S.profiles) + (S.sync.err || '');
   const base = c.url.replace(/\/+$/, '') + '/rest/v1/' + SYNC_TABLE;
   const h = { apikey: c.key, 'Content-Type': 'application/json' }; if (/^eyJ/.test(c.key)) h.Authorization = 'Bearer ' + c.key;
   try {
     const r = await fetch(base + '?id=eq.' + encodeURIComponent(c.code) + '&select=data', { headers: h });
     if (!r.ok) throw new Error(await syncErr(r));
     const rows = await r.json();
-    if (rows[0]) mergeState(rows[0].data);
+    if (rows[0]) { mergeState(rows[0].data); snapProfiles(); }
     const body = JSON.stringify({ id: c.code, data: { v: 1, profiles: S.profiles, deleted: S.deleted || [] }, updated_at: new Date().toISOString() });
     const w = await fetch(base + '?on_conflict=id', { method: 'POST', headers: Object.assign({ Prefer: 'resolution=merge-duplicates,return=minimal' }, h), body });
     if (!w.ok) throw new Error(await syncErr(w));
@@ -792,14 +810,22 @@ async function syncNow(manual) {
   } catch (e) { S.sync.err = navigator.onLine === false ? 'sei offline' : String(e.message || e); }
   try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
   syncing = false;
-  if (V.name !== 'lesson' && V.name !== 'edit') render();
+  // si ridisegna solo se è cambiato qualcosa, e mai mentre si sta scrivendo in un campo
+  const changed = JSON.stringify(S.profiles) + (S.sync.err || '') !== before;
+  const typing = document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
+  if ((manual || changed) && !typing && V.name !== 'lesson' && V.name !== 'edit') render();
+  if (syncPending) syncSoon();
 }
 addEventListener('online', () => syncNow());
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); });
+// sul Mac la finestra resta aperta: si sincronizza anche quando torna in primo piano
+addEventListener('focus', () => { if (Date.now() - lastSync > 10000) syncNow(); });
+// mentre l'app è aperta controlla le novità degli altri dispositivi ogni 30 secondi
+setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine !== false && Date.now() - lastSync > 30000) syncNow(); }, 5000);
 setTimeout(() => syncNow(), 800);
 
 /* ---------- aggiornamenti dell'app ---------- */
-const APP_VERSION = '1.2.3';
+const APP_VERSION = '1.2.5';
 const UPD_MSG = { checking: 'Controllo in corso…', none: 'Hai già l\'ultima versione.', ready: 'È disponibile una nuova versione.', error: 'Controllo non riuscito, riprova più tardi.', offline: 'Sei offline: riprova quando sei connesso.', unsupported: 'Gli aggiornamenti si gestiscono dall\'app installata da GitHub Pages.' };
 let swReg = null;
 const upd = { state: 'idle' };
