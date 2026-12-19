@@ -321,7 +321,7 @@ function tMe(p) {
   <div class="field"><label>Sincronizzazione tra dispositivi</label>
   <p class="muted" style="font-size:14px;margin-top:0">Facoltativa. Con un progetto Supabase gratuito ritrovi i progressi di ogni profilo su tutti i dispositivi. Le istruzioni sono nel file SUPABASE.md.</p>
   <div style="display:grid;gap:8px"><input id="syurl" placeholder="https://xxxx.supabase.co" autocomplete="off" value="${esc((S.sync || {}).url || '')}">
-  <input id="sykey" placeholder="Chiave anon (public)" autocomplete="off" value="${esc((S.sync || {}).key || '')}">
+  <input id="sykey" placeholder="Chiave publishable (sb_publishable_…)" autocomplete="off" value="${esc((S.sync || {}).key || '')}">
   <div class="row"><input id="sycode" class="grow" placeholder="Codice famiglia" autocomplete="off" value="${esc((S.sync || {}).code || '')}"><button class="btn ghost" style="width:auto" data-a="sygen">Genera</button></div>
   <button class="btn ghost" data-a="sysave">Salva e sincronizza</button></div>
   <p class="muted" style="font-size:14px">${syncCfg() ? ((S.sync.err ? '⚠️ Ultimo tentativo non riuscito: ' + esc(S.sync.err) + '. ' : '') + (S.sync.last ? '✅ Ultima sincronizzazione: ' + new Date(S.sync.last).toLocaleString('it-IT') : 'Non ancora sincronizzato.')) : 'Non configurata: i progressi restano su questo dispositivo.'}</p></div>
@@ -765,7 +765,7 @@ async function syncNow(manual) {
   const c = syncCfg(); if (!c || syncing) return;
   syncing = true;
   const base = c.url.replace(/\/+$/, '') + '/rest/v1/' + SYNC_TABLE;
-  const h = { apikey: c.key, Authorization: 'Bearer ' + c.key, 'Content-Type': 'application/json' };
+  const h = { apikey: c.key, 'Content-Type': 'application/json' }; if (/^eyJ/.test(c.key)) h.Authorization = 'Bearer ' + c.key;
   try {
     const r = await fetch(base + '?id=eq.' + encodeURIComponent(c.code) + '&select=data', { headers: h });
     if (!r.ok) throw new Error('errore ' + r.status);
@@ -785,7 +785,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 setTimeout(() => syncNow(), 800);
 
 /* ---------- aggiornamenti dell'app ---------- */
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.2.1';
 const UPD_MSG = { checking: 'Controllo in corso…', none: 'Hai già l\'ultima versione.', ready: 'È disponibile una nuova versione.', error: 'Controllo non riuscito, riprova più tardi.', offline: 'Sei offline: riprova quando sei connesso.', unsupported: 'Gli aggiornamenti si gestiscono dall\'app installata da GitHub Pages.' };
 let swReg = null;
 const upd = { state: 'idle' };

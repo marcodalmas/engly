@@ -27,14 +27,16 @@ create policy "Engly: accesso con codice famiglia"
 
 ## 2. Recupera URL e chiave
 
-In **Project Settings → API** copia:
-- **Project URL** (es. `https://abcd1234.supabase.co`)
-- la chiave **anon public**
+- **Project URL** (es. `https://abcd1234.supabase.co`): lo trovi in **Project Settings → Data API** (o con il pulsante **Connect** in alto).
+- **Chiave publishable** (`sb_publishable_…`): **Project Settings → API Keys**. Se non c'è, premi **Create new API Keys**.
+  Va bene anche la vecchia chiave **anon public** (scheda *Legacy API Keys*), ma Supabase la sta dismettendo: meglio la publishable.
+
+Non usare mai la chiave **secret** né la **service_role**.
 
 ## 3. Configura l'app
 
 Su un dispositivo: **Profilo → Sincronizzazione tra dispositivi**
-1. incolla URL e chiave anon;
+1. incolla URL e chiave publishable;
 2. premi **Genera** per creare il codice famiglia;
 3. premi **Salva e sincronizza**.
 
