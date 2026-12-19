@@ -17,6 +17,11 @@ create table if not exists public.family_english (
 
 alter table public.family_english enable row level security;
 
+-- Dal 2026 Supabase non rende più accessibili in automatico le nuove tabelle:
+-- senza questa riga l'app riceve "errore 401".
+grant select, insert, update on public.family_english to anon;
+
+drop policy if exists "Engly: accesso con codice famiglia" on public.family_english;
 create policy "Engly: accesso con codice famiglia"
   on public.family_english
   for all

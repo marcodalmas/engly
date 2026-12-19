@@ -761,6 +761,14 @@ function mergeState(remote) {
   if (S.cur && !by[S.cur]) S.cur = null;
 }
 let syncing = false;
+async function syncErr(r) {
+  let j = {}; try { j = await r.json(); } catch (e) {}
+  const m = String(j.message || '');
+  if (j.code === '42501' || /permission denied/i.test(m)) return 'la tabella esiste ma manca il permesso di accesso (esegui il codice SQL aggiornato di SUPABASE.md)';
+  if (j.code === 'PGRST205' || j.code === '42P01' || /could not find the table|does not exist/i.test(m)) return 'tabella family_english non trovata (esegui il codice SQL di SUPABASE.md)';
+  if (r.status === 401 || /api key/i.test(m)) return 'chiave non valida (ricopiala da Supabase)';
+  return 'errore ' + r.status + (m ? ': ' + m : '');
+}
 async function syncNow(manual) {
   const c = syncCfg(); if (!c || syncing) return;
   syncing = true;
@@ -768,12 +776,12 @@ async function syncNow(manual) {
   const h = { apikey: c.key, 'Content-Type': 'application/json' }; if (/^eyJ/.test(c.key)) h.Authorization = 'Bearer ' + c.key;
   try {
     const r = await fetch(base + '?id=eq.' + encodeURIComponent(c.code) + '&select=data', { headers: h });
-    if (!r.ok) throw new Error('errore ' + r.status);
+    if (!r.ok) throw new Error(await syncErr(r));
     const rows = await r.json();
     if (rows[0]) mergeState(rows[0].data);
     const body = JSON.stringify({ id: c.code, data: { v: 1, profiles: S.profiles, deleted: S.deleted || [] }, updated_at: new Date().toISOString() });
     const w = await fetch(base + '?on_conflict=id', { method: 'POST', headers: Object.assign({ Prefer: 'resolution=merge-duplicates,return=minimal' }, h), body });
-    if (!w.ok) throw new Error('errore ' + w.status);
+    if (!w.ok) throw new Error(await syncErr(w));
     S.sync.last = Date.now(); S.sync.err = '';
   } catch (e) { S.sync.err = navigator.onLine === false ? 'sei offline' : String(e.message || e); }
   try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
@@ -785,7 +793,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 setTimeout(() => syncNow(), 800);
 
 /* ---------- aggiornamenti dell'app ---------- */
-const APP_VERSION = '1.2.1';
+const APP_VERSION = '1.2.2';
 const UPD_MSG = { checking: 'Controllo in corso…', none: 'Hai già l\'ultima versione.', ready: 'È disponibile una nuova versione.', error: 'Controllo non riuscito, riprova più tardi.', offline: 'Sei offline: riprova quando sei connesso.', unsupported: 'Gli aggiornamenti si gestiscono dall\'app installata da GitHub Pages.' };
 let swReg = null;
 const upd = { state: 'idle' };
