@@ -95,23 +95,61 @@ const unlocked = (p, c, i) => i === 0 || (p.done[c.flat[i - 1].id] || 0) > 0;
 
 /* ---------- audio ---------- */
 let voices = [];
-const loadVoices = () => { try { voices = speechSynthesis.getVoices(); } catch (e) {} };
+const loadVoices = () => { try { voices = speechSynthesis.getVoices() || []; } catch (e) {} };
 if ('speechSynthesis' in window) { loadVoices(); speechSynthesis.onvoiceschanged = loadVoices; }
-let kidsRate = false;
+// voci "buffe" di Apple (Bubbles, Whisper, Bad News…) ed Eloquence: non adatte a una lezione
+const ODD_VOICE = /speech\.synthesis\.voice|eloquence|novelty/i;
+const ODD_NAME = /^(albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|deranged|hysterical|pipe organ|princess)$/i;
+function goodVoices(acc) {
+  if (!voices.length) loadVoices();
+  const L = v => (v.lang || '').replace('_', '-');
+  const ok = v => !ODD_VOICE.test(v.voiceURI || '') && !ODD_NAME.test(v.name || '');
+  const rank = v => (/enhanced|premium|natural|siri/i.test(v.name) ? 2 : 0) + (v.localService ? 1 : 0);
+  let mine = voices.filter(v => L(v) === acc && ok(v));
+  if (!mine.length) mine = voices.filter(v => L(v).startsWith('en') && ok(v));
+  return mine.sort((a, b) => rank(b) - rank(a));
+}
+let kidsRate = false, sayWatch = null, audioHintShown = false;
 function say(text, slow, who) {
-  if (!('speechSynthesis' in window) || !text) return;
+  if (!('speechSynthesis' in window) || !text) { if (text) audioHint(true); return; }
   try {
-    speechSynthesis.cancel();
+    const ss = speechSynthesis;
+    if (ss.speaking || ss.pending) ss.cancel();
+    if (ss.paused) ss.resume();
     const u = new SpeechSynthesisUtterance(text.replace(/___/g, '…'));
-    const acc = S.settings.accent, L = v => v.lang.replace('_', '-');
-    const mine = voices.filter(v => L(v) === acc).sort((a, b) => /enhanced|premium|natural|siri/i.test(b.name) - /enhanced|premium|natural|siri/i.test(a.name));
-    const v = who != null && mine.length > 1 ? mine[who % mine.length] : (mine[0] || voices.find(v => v.lang.startsWith('en')));
+    const acc = S.settings.accent, mine = goodVoices(acc);
+    const v = who != null && mine.length > 1 ? mine[who % mine.length] : mine[0];
     if (v) u.voice = v;
     if (who != null) u.pitch = [1, 1.2, 0.85][who % 3];
-    u.lang = acc;
+    u.lang = v ? v.lang.replace('_', '-') : acc;
+    u.volume = 1;
     u.rate = slow ? 0.55 : (kidsRate ? 0.85 : 0.95);
-    speechSynthesis.speak(u);
-  } catch (e) {}
+    clearTimeout(sayWatch);
+    // se la voce non parte entro 3 secondi, si mostra un aiuto
+    sayWatch = setTimeout(() => audioHint(false), 3000);
+    u.onstart = () => clearTimeout(sayWatch);
+    u.onerror = ev => { clearTimeout(sayWatch); if (ev && ev.error !== 'interrupted' && ev.error !== 'canceled') audioHint(false); };
+    ss.speak(u);
+  } catch (e) { audioHint(false); }
+}
+// iPhone e iPad: la voce va "sbloccata" con il primo tocco, poi funziona anche da sola
+function unlockAudio() {
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+  try { if ('speechSynthesis' in window) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } } catch (e) {}
+  try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch (e) {}
+}
+addEventListener('pointerdown', unlockAudio, { once: true, capture: true });
+addEventListener('pageshow', () => { try { if (ac && ac.state !== 'running') ac.resume(); if ('speechSynthesis' in window && speechSynthesis.paused) speechSynthesis.resume(); } catch (e) {} });
+const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const AUDIO_TIP = IOS ? 'Togli la modalità silenziosa (interruttore laterale o Centro di Controllo) e alza il volume.' : 'Controlla il volume del dispositivo.';
+function toast(msg) {
+  let t = document.getElementById('toast');
+  if (!t) { t = document.createElement('div'); t.id = 'toast'; t.className = 'toast'; document.body.appendChild(t); t.onclick = () => t.classList.remove('show'); }
+  t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 6000);
+}
+function audioHint(none) {
+  if (audioHintShown) return; audioHintShown = true;
+  toast(none ? '🔇 Questo browser non può leggere ad alta voce. Prova con Safari o Chrome.' : '🔇 Non senti la voce? ' + AUDIO_TIP);
 }
 let ac;
 function tone(seq) {
@@ -324,7 +362,9 @@ function tMe(p) {
   <button class="btn ghost" data-a="editp">Modifica profilo, percorso e obiettivo</button>
   <button class="btn ghost" style="margin-top:12px" data-a="placeask">🎯 Test d'ingresso: trova il tuo livello</button>
   <h3 style="margin-top:26px">Impostazioni dell'app</h3>
-  <div class="field"><label>Accento della voce</label><div class="seg"><button class="${S.settings.accent === 'en-GB' ? 'on' : ''}" data-a="accent" data-v="en-GB">🇬🇧 Britannico</button><button class="${S.settings.accent === 'en-US' ? 'on' : ''}" data-a="accent" data-v="en-US">🇺🇸 Americano</button></div></div>
+  <div class="field"><label>Accento della voce</label><div class="seg"><button class="${S.settings.accent === 'en-GB' ? 'on' : ''}" data-a="accent" data-v="en-GB">🇬🇧 Britannico</button><button class="${S.settings.accent === 'en-US' ? 'on' : ''}" data-a="accent" data-v="en-US">🇺🇸 Americano</button></div>
+  <button class="btn ghost" style="margin-top:10px" data-a="say" data-v="Hello! This is your English voice.">🔊 Prova la voce</button>
+  <p class="muted" style="font-size:13px;margin:6px 0 0">Non senti niente? ${AUDIO_TIP}</p></div>
   <div class="field"><label>Aggiornamenti</label>
   <p class="muted" style="font-size:14px;margin-top:0">Versione ${APP_VERSION}. ${UPD_MSG[upd.state] || ''}</p>
   ${upd.state === 'ready' ? '<button class="btn" data-a="updapply">Aggiorna ora</button>' : `<button class="btn ghost" data-a="updcheck" ${upd.state === 'checking' ? 'disabled' : ''}>Cerca aggiornamenti</button>`}</div>
@@ -825,7 +865,7 @@ setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLi
 setTimeout(() => syncNow(), 800);
 
 /* ---------- aggiornamenti dell'app ---------- */
-const APP_VERSION = '1.2.5';
+const APP_VERSION = '1.2.6';
 const UPD_MSG = { checking: 'Controllo in corso…', none: 'Hai già l\'ultima versione.', ready: 'È disponibile una nuova versione.', error: 'Controllo non riuscito, riprova più tardi.', offline: 'Sei offline: riprova quando sei connesso.', unsupported: 'Gli aggiornamenti si gestiscono dall\'app installata da GitHub Pages.' };
 let swReg = null;
 const upd = { state: 'idle' };
