@@ -1,7 +1,7 @@
 // Service worker: rende l'app utilizzabile offline e gestisce gli aggiornamenti.
 // A ogni nuova versione cambia VERSION (e APP_VERSION in app.js): l'app la scarica
 // in background e la installa quando premi "Aggiorna ora" in Profilo → Aggiornamenti.
-const VERSION = 'engly-1.2.2';
+const VERSION = 'engly-1.2.3';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'content.js', 'more-1.js', 'more-2.js', 'more-3.js', 'a1-1.js', 'a1-2.js', 'a2-1.js', 'a2-2.js', 'b1-1.js', 'b1-2.js', 'b2-1.js', 'b2-2.js', 'c1.js', 'c2.js', 'work2.js', 'junior2.js', 'school2.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/icon-maskable.png', 'icons/favicon-32.png'];
 
 self.addEventListener('install', e => {

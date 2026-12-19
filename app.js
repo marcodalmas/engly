@@ -43,6 +43,7 @@ function newProfile(name, av, cid) {
     heartsOn: !['junior', 'school'].includes(cid), hearts: MAXH, hTs: 0,
     streak: 0, last: null, daily: {}, done: {}, srs: {}, xp: 0, lessons: 0 };
 }
+const SEED_META = { 'p-papa': ['Papà', '🦁'], 'p-mamma': ['Mamma', '🦊'], 'p-figlia': ['Figlia', '🦄'], 'p-figlio': ['Figlio', '🚀'] };
 function seed() {
   return { v: 1, cur: null, settings: { accent: 'en-GB', sfx: true },
     // profili di esempio: si rinominano da Profilo → Modifica profilo
@@ -58,6 +59,8 @@ S.profiles.forEach(p => {
   const fix = id => ({ basic: 'a1', inter: 'b1', adv: 'c1' })[id] || id;
   p.course = fix(p.course); p.courses = [...new Set((p.courses || [p.course]).map(fix))];
   if (!COURSES.some(c => c.id === p.course)) p.course = COURSES[0].id;
+  // metaAt = quando sono stati cambiati nome, avatar o foto (serve alla sincronizzazione)
+  if (p.metaAt === undefined) { const d = SEED_META[p.id]; p.metaAt = d && d[0] === p.name && d[1] === p.av && !p.photo ? 0 : 1; }
 });
 const save = () => { const p = P(); if (p) p.updated = Date.now(); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
 const P = () => S.profiles.find(p => p.id === S.cur);
@@ -571,11 +574,11 @@ function act(a, v, el) {
       const d = V.draft; d.name = $('#pname').value.trim() || 'Studente';
       if (V.pid) {
         const q = S.profiles.find(x => x.id === V.pid);
-        Object.assign(q, { name: d.name, av: d.av, photo: d.photo || '', goal: d.goal, heartsOn: d.heartsOn, course: d.course });
+        Object.assign(q, { name: d.name, av: d.av, photo: d.photo || '', goal: d.goal, heartsOn: d.heartsOn, course: d.course, metaAt: Date.now() });
         if (!q.courses.includes(d.course)) q.courses.push(d.course);
-        save(); go({ name: 'home', tab: 'me' });
+        save(); go({ name: 'home', tab: 'me' }); syncNow();
       } else {
-        const q = newProfile(d.name, d.av, d.course); q.goal = d.goal; q.heartsOn = d.heartsOn; q.photo = d.photo || '';
+        const q = newProfile(d.name, d.av, d.course); q.goal = d.goal; q.heartsOn = d.heartsOn; q.photo = d.photo || ''; q.metaAt = Date.now();
         S.profiles.push(q); S.cur = q.id; save(); go({ name: 'home', tab: 'path' });
         if (!course(q.course).kids) act('placeask');
       }
@@ -741,6 +744,9 @@ function mergeProfile(a, b) {
   m.xp = Math.max(a.xp || 0, b.xp || 0); m.lessons = Math.max(a.lessons || 0, b.lessons || 0);
   if ((older.last || '') > (m.last || '')) { m.last = older.last; m.streak = older.streak; }
   m.courses = [...new Set([...(a.courses || []), ...(b.courses || [])])];
+  // nome, avatar e foto: vince l'ultima modifica fatta da "Modifica profilo", non l'ultimo utilizzo
+  const ma = a.metaAt || 0, mb = b.metaAt || 0;
+  if (ma !== mb) { const src = mb > ma ? b : a; ['name', 'av', 'photo', 'goal', 'heartsOn'].forEach(k => { m[k] = src[k]; }); m.metaAt = src.metaAt; }
   return m;
 }
 function mergeState(remote) {
@@ -793,7 +799,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 setTimeout(() => syncNow(), 800);
 
 /* ---------- aggiornamenti dell'app ---------- */
-const APP_VERSION = '1.2.2';
+const APP_VERSION = '1.2.3';
 const UPD_MSG = { checking: 'Controllo in corso…', none: 'Hai già l\'ultima versione.', ready: 'È disponibile una nuova versione.', error: 'Controllo non riuscito, riprova più tardi.', offline: 'Sei offline: riprova quando sei connesso.', unsupported: 'Gli aggiornamenti si gestiscono dall\'app installata da GitHub Pages.' };
 let swReg = null;
 const upd = { state: 'idle' };
