@@ -134,7 +134,6 @@ function say(text, slow, who) {
 }
 // iPhone e iPad: la voce va "sbloccata" con il primo tocco, poi funziona anche da sola
 function unlockAudio() {
-  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
   try { if ('speechSynthesis' in window) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } } catch (e) {}
   try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch (e) {}
 }
@@ -467,8 +466,8 @@ function vLesson(p) {
     body += `<h2>${esc(e.prompt)}</h2><textarea id="typed" rows="3" autocapitalize="sentences" autocomplete="off" spellcheck="false" placeholder="Scrivi in inglese" ${L.fb ? 'disabled' : ''}>${esc(L.typed)}</textarea>`;
   } else if (e.type === 'speak') {
     body += `<h2>${esc(e.prompt)}</h2>${sayBox(e.en, e.en)}<p class="muted">${esc(e.it)}</p>`;
-    if (SR && L.rec !== 'err') body += `<button class="mic ${L.rec === 'on' ? 'on' : ''}" data-a="mic" ${L.fb ? 'disabled' : ''} aria-label="Parla">🎤</button><p class="center muted">${L.rec === 'on' ? 'Ti ascolto…' : L.heard ? 'Ho sentito: «' + esc(L.heard) + '»' : 'Tocca il microfono e leggi la frase'}</p>`;
-    else body += `<div class="card center"><p style="margin:0">Ascolta, poi ripeti la frase ad alta voce.${L.rec === 'err' ? ' (Microfono non disponibile.)' : ''}</p></div>`;
+    if (SR && L.rec !== 'err') body += `<button class="mic ${L.rec === 'on' ? 'on' : ''}" data-a="mic" ${L.fb ? 'disabled' : ''} aria-label="Parla">🎤</button><p class="center muted">${L.rec === 'on' ? 'Ti ascolto… (tocca di nuovo per fermare)' : L.recMsg ? esc(L.recMsg) : L.heard ? 'Ho sentito: «' + esc(L.heard) + '»' : 'Tocca il microfono e leggi la frase'}</p>`;
+    else body += `<div class="card center"><p style="margin:0">Ascolta, poi ripeti la frase ad alta voce.</p>${L.rec === 'err' && L.recMsg ? `<p class="muted" style="font-size:14px;margin:8px 0 0">${esc(L.recMsg)}</p>` : ''}</div>`;
   }
   let foot;
   if (e.type === 'line') {
@@ -522,7 +521,7 @@ function next() {
   const p = P();
   if (L.mode === 'lesson' && !L.story && p.heartsOn && hearts(p) <= 0) return finish(true);
   if (L.mode === 'skip' && L.miss > 2) return finishSkip(false);
-  L.i++;
+  L.i++; L.heard = ''; if (L.rec !== 'err') { L.rec = null; L.recMsg = ''; }
   if (L.mode === 'placement' && L.i >= L.q.length) {
     const ok = L.good - L.segGood >= 4;
     if (ok) L.passed.push(L.levels[L.li].id);
@@ -670,7 +669,7 @@ function act(a, v, el) {
       const all = ls.flatMap(l => [...words(l), ...sents(l), ...grams(l)]);
       startSession('practice', pick(all, 10).map(exForItem).filter(Boolean)); break;
     }
-    case 'quit':
+    case 'quit': stopRec();
       openModal(`<h2>Vuoi uscire?</h2><p class="muted">Perderai i progressi di questa lezione.</p><div style="display:grid;gap:10px;margin-top:16px"><button class="btn" data-a="close">Continua a studiare</button><button class="btn ghost danger" data-a="home">Esci</button></div>`);
       break;
     case 'say': say(v); break;
@@ -700,8 +699,8 @@ function act(a, v, el) {
       render(); break;
     }
     case 'check': check(); break;
-    case 'next': next(); break;
-    case 'skip': L.fb = { ok: true, note: 'Esercizio saltato. ' + (EX().show || '') }; L.good++; render(); break;
+    case 'next': stopRec(); next(); break;
+    case 'skip': stopRec(); L.rec = null; L.fb = { ok: true, note: 'Esercizio saltato. ' + (EX().show || '') }; L.good++; render(); break;
     case 'selfok': resolve(true, ''); break;
     case 'mic': listen(); break;
     case 'accent': S.settings.accent = v; save(); render(); say('Hello! How are you today?'); break;
@@ -739,24 +738,53 @@ function loadPhoto(file) {
   img.src = url;
 }
 
+let REC = null, recWatch = null, srFails = 0;
+function stopRec() {
+  clearTimeout(recWatch);
+  if (REC) { const r = REC; REC = null; try { r.onresult = r.onerror = r.onend = null; r.abort(); } catch (e) {} }
+  try { if (navigator.audioSession) navigator.audioSession.type = 'auto'; } catch (e) {}
+}
 function listen() {
   const e = EX();
+  if (REC) { stopRec(); L.rec = null; render(); return; } // secondo tocco: smette di ascoltare
   try {
-    const r = new SR();
-    r.lang = S.settings.accent; r.interimResults = false; r.maxAlternatives = 3;
-    L.rec = 'on'; L.heard = ''; render();
-    let got = false;
-    r.onresult = ev => {
-      got = true;
-      const alts = Array.from(ev.results[0]).map(a => a.transcript);
-      L.heard = alts[0]; L.rec = null;
+    try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (x) {}
+    try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch (x) {}
+    const r = new SR(); REC = r;
+    r.lang = S.settings.accent; r.interimResults = true; r.maxAlternatives = 3; r.continuous = false;
+    L.rec = 'on'; L.heard = ''; L.recMsg = ''; render();
+    let done = false, alts = [];
+    const finish = () => {
+      if (done) return; done = true; stopRec(); L.rec = null;
+      if (!alts.length || !alts[0].trim()) { fail('Non ho sentito niente. Tocca di nuovo il microfono e parla vicino al telefono.'); return; }
+      srFails = 0; L.heard = alts[0];
       const best = Math.max(...alts.map(t => overlap(t, e.en)));
       resolve(best >= 0.7, best >= 0.7 ? '' : 'Ho sentito «' + alts[0] + '». Riprova la prossima volta: ' + e.en);
     };
-    r.onerror = ev => { L.rec = (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') ? 'err' : null; render(); };
-    r.onend = () => { if (!got && L.rec === 'on') { L.rec = null; render(); } };
+    const fail = msg => {
+      done = true; stopRec(); srFails++;
+      // dopo due tentativi a vuoto si passa all'autovalutazione, per non restare bloccati
+      if (srFails >= 2) { L.rec = 'err'; L.recMsg = 'Il riconoscimento vocale non risponde su questo dispositivo: ascolta, ripeti ad alta voce e conferma.'; }
+      else { L.rec = null; L.recMsg = msg; }
+      render();
+    };
+    r.onresult = ev => {
+      const res = ev.results[ev.results.length - 1];
+      alts = Array.from(res).map(a => a.transcript);
+      L.heard = alts[0];
+      if (res.isFinal) finish(); else { const h = document.querySelector('.mic + p'); if (h) h.textContent = 'Ti ascolto… «' + alts[0] + '»'; }
+    };
+    r.onerror = ev => {
+      if (done) return;
+      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') { done = true; stopRec(); L.rec = 'err'; L.recMsg = 'Microfono non consentito: puoi abilitarlo nelle impostazioni del dispositivo.'; render(); }
+      else if (ev.error === 'no-speech' || ev.error === 'aborted') fail('Non ho sentito niente. Tocca di nuovo il microfono e parla vicino al telefono.');
+      else fail('Il microfono non ha funzionato (' + ev.error + '). Riprova.');
+    };
+    r.onend = () => { if (!done) finish(); };
+    // se dopo 8 secondi non arriva niente, ci si ferma da soli
+    recWatch = setTimeout(() => { if (!done) { if (alts.length) finish(); else fail('Non ho sentito niente. Tocca di nuovo il microfono e parla vicino al telefono.'); } }, 8000);
     r.start();
-  } catch (err) { L.rec = 'err'; render(); }
+  } catch (err) { stopRec(); L.rec = 'err'; L.recMsg = 'Microfono non disponibile.'; render(); }
 }
 
 function exportData() {
@@ -865,7 +893,7 @@ setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLi
 setTimeout(() => syncNow(), 800);
 
 /* ---------- aggiornamenti dell'app ---------- */
-const APP_VERSION = '1.2.6';
+const APP_VERSION = '1.2.7';
 const UPD_MSG = { checking: 'Controllo in corso…', none: 'Hai già l\'ultima versione.', ready: 'È disponibile una nuova versione.', error: 'Controllo non riuscito, riprova più tardi.', offline: 'Sei offline: riprova quando sei connesso.', unsupported: 'Gli aggiornamenti si gestiscono dall\'app installata da GitHub Pages.' };
 let swReg = null;
 const upd = { state: 'idle' };
